@@ -1,0 +1,15 @@
+{
+  "name": "lap-timers",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "Log every lap of a Speedhive live timing session and view a lap-by-lap dashboard",
+  "dependencies": {
+    "playwright": "^1.48.2"
+  }
+}

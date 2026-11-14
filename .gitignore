@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Logged race data (one JSON file per session, written by the app)
+data/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment / local settings
+.env
+.env.*
+
+# Playwright output
+test-results/
+playwright-report/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

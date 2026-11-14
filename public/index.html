@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lap Timers</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Lap Timers</div>
+  <form id="trackForm" class="track-form">
+    <input id="urlInput" type="url" required placeholder="Paste Speedhive live timing session link…">
+    <button type="submit" class="btn primary">Track</button>
+    <button type="button" class="btn" id="teamsToggle" aria-expanded="false">Team names</button>
+  </form>
+</header>
+
+<section id="teamsPanel" class="teams-panel" hidden>
+  <div>
+    <label for="teamsInput"><strong>Team names</strong> &mdash; one per line as <code>kart number = team name</code>. Karts not listed keep the name shown on Speedhive.</label>
+    <textarea id="teamsInput" rows="6" placeholder="536 = Pleasanton Racing A&#10;360 = East Central Blue"></textarea>
+  </div>
+  <div class="teams-actions">
+    <button class="btn primary" id="teamsSave" type="button">Apply to current session</button>
+    <span class="muted" id="teamsMsg"></span>
+  </div>
+</section>
+
+<nav id="sessionTabs" class="session-tabs"></nav>
+
+<main id="main">
+  <div class="empty" id="emptyState">
+    <h2>No session yet</h2>
+    <p>Paste a Speedhive live timing link above (for example <code>https://speedhive.mylaps.com/livetiming/…/sessions/…</code>) and press <b>Track</b>. Every lap of every team is logged while this app is running.</p>
+  </div>
+
+  <div id="sessionView" hidden>
+    <section class="session-head">
+      <div>
+        <div class="eyebrow" id="eventName"></div>
+        <h1 id="sessionTitle"></h1>
+        <div class="head-meta">
+          <span id="flagPill" class="pill"></span>
+          <span id="statusPill" class="pill"></span>
+          <span class="muted" id="updatedAgo"></span>
+        </div>
+      </div>
+      <div class="head-right">
+        <div class="stats" id="raceStats"></div>
+        <div class="head-actions">
+          <a class="btn" id="csvLink" href="#">Export CSV</a>
+          <button class="btn" id="startStop" type="button"></button>
+          <a class="btn ghost" id="sourceLink" target="_blank" rel="noopener">Open on Speedhive ↗</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="kpis" id="kpis"></section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Standings</h2>
+        <span class="muted">Click a team to add it to the chart and open its laps</span>
+      </div>
+      <div class="table-wrap">
+        <table class="standings" id="standings"></table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Lap times</h2>
+        <div class="chart-controls">
+          <label class="check"><input type="checkbox" id="hideSlow" checked> Hide pit / slow laps</label>
+          <button class="btn small" id="topFive" type="button">Top 5</button>
+          <button class="btn small" id="clearSel" type="button">Clear</button>
+        </div>
+      </div>
+      <div id="legend" class="legend"></div>
+      <div id="chart" class="chart"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Lap by lap</h2>
+        <div class="key">
+          <span><i class="sw sw-fast"></i>Fastest lap of the race</span>
+          <span><i class="sw sw-pb"></i>Team's best lap</span>
+          <span><i class="sw sw-slow"></i>Pit / slow lap (&gt;125% of team median)</span>
+          <span><i class="sw sw-miss"></i>Not captured</span>
+        </div>
+      </div>
+      <div class="grid-wrap" id="gridWrap"><table class="lapgrid" id="lapGrid"></table></div>
+    </section>
+  </div>
+</main>
+
+<aside id="drawer" class="drawer" hidden>
+  <div class="drawer-head">
+    <div>
+      <div class="eyebrow" id="drawerKart"></div>
+      <h2 id="drawerTeam"></h2>
+    </div>
+    <button class="btn ghost" id="drawerClose" type="button" aria-label="Close">✕</button>
+  </div>
+  <div id="drawerBody"></div>
+</aside>
+
+<div id="tooltip" class="tooltip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
