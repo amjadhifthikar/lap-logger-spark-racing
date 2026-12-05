@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pit board</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="tvp">
+<header id="tvBar" class="tv-bar">
+  <span class="brand">Pit board</span>
+  <nav id="tvViews" class="view-tabs" aria-label="View"></nav>
+  <span class="spacer"></span>
+  <label class="our-pick">Kart <select id="tvKart"></select></label>
+  <select id="tvSession" class="btn small" hidden aria-label="Session"></select>
+  <div class="seg" id="tvTheme" role="group" aria-label="Theme">
+    <button type="button" class="btn small" data-theme="day" title="Bright, for daylight">Day</button>
+    <button type="button" class="btn small" data-theme="night" title="Dim and warm, for the dark (key N)">Night</button>
+    <button type="button" class="btn small" data-theme="auto" title="Night from 18:00 to 06:00">Auto</button>
+  </div>
+  <button type="button" class="btn small" id="tvFull" title="Full screen (key F)">⛶ Full screen</button>
+  <a class="btn small ghost" href="/timing.html">← Pit wall</a>
+</header>
+<main id="tvMain" class="tv-main"><div class="tv-empty">Loading…</div></main>
+<div id="tooltip" class="tooltip" hidden></div>
+<script src="core.js"></script>
+<script src="views.js"></script>
+<script src="tv.js"></script>
+</body>
+</html>

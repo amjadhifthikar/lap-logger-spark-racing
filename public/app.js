@@ -1,12 +1,5 @@
 // Lap Timers dashboard
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SLOW_FACTOR = 1.25;
 const MAX_SERIES = 8;
-// Net position: every team is assumed to have made as many pit stops as the team with the most,
-// each stop costing PIT_MS. A lap counts as a pit stop when it is at least half a stop slower than the
-// team's typical lap, so yellow-flag and traffic laps don't count.
-const PIT_MS = 4 * 60_000;
 
 const app = {
   sessions: [],
@@ -17,137 +10,6 @@ const app = {
   model: null,
   renderQueued: false,
 };
-
-function localGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
-function localSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
-
-function fmt(ms) {
-  if (ms == null || isNaN(ms)) return '–';
-  const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000;
-  return m ? `${m}:${s.toFixed(3).padStart(6, '0')}` : s.toFixed(3);
-}
-function median(a) {
-  if (!a.length) return null;
-  const s = [...a].sort((x, y) => x - y), m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
-function std(a) {
-  if (a.length < 2) return null;
-  const m = avg(a);
-  return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1));
-}
-function ago(iso) {
-  if (!iso) return '';
-  const s = Math.max(0, Math.round((Date.now() - new Date(iso)) / 1000));
-  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
-}
-
-// ---------- data model ----------
-function buildModel(d) {
-  const teams = d.teams || {};
-  const comps = Object.values(d.competitors).map((c) => {
-    const laps = [...c.laps].sort((a, b) => a.lap - b.lap);
-    const times = laps.filter((l) => l.ms != null).map((l) => l.ms);
-    const med = median(times);
-    const slowCut = med ? med * SLOW_FACTOR : Infinity;
-    const isSlow = (l) => l.ms != null && l.ms > slowCut;
-    const clean = laps.filter((l) => l.ms != null && !isSlow(l)).map((l) => l.ms);
-    const loggedBest = times.length ? Math.min(...times) : null;
-    // stints = runs of laps separated by pit / slow laps
-    const stints = [];
-    let cur = null, stops = 0, prevSlow = false;
-    for (const l of laps) {
-      if (isSlow(l)) {
-        if (!prevSlow) stops++;
-        prevSlow = true;
-        if (cur) { cur.pitLap = l; stints.push(cur); cur = null; }
-        continue;
-      }
-      prevSlow = false;
-      if (!cur) cur = { laps: [] };
-      cur.laps.push(l);
-    }
-    if (cur) stints.push(cur);
-    const lapMed = median(clean) ?? med;
-    const pitCut = lapMed ? lapMed + PIT_MS / 2 : Infinity;
-    let pits = 0, prevPit = false;
-    for (const l of laps) {
-      if (l.ms == null) continue;
-      const p = l.ms > pitCut;
-      if (p && !prevPit) pits++;
-      prevPit = p;
-    }
-    const lastLapAt = laps.length ? Date.parse(laps[laps.length - 1].at) : null;
-    return {
-      ...c,
-      team: teams[c.no] || c.name,
-      renamed: !!teams[c.no],
-      laps, slowCut, isSlow,
-      bestMs: c.bestMs ?? loggedBest,
-      loggedBest,
-      avgClean: avg(clean),
-      last5: avg(clean.slice(-5)),
-      prev5: clean.length >= 10 ? avg(clean.slice(-10, -5)) : null,
-      consistency: clean.length >= 5 ? std(clean) : null,
-      stops,
-      stints,
-      logged: times.length,
-      lapMed, pits, lastLapAt,
-    };
-  }).sort((a, b) => (a.pos ?? 999) - (b.pos ?? 999));
-  netPositions(comps, d.status === 'live');
-
-  const best = comps.filter((c) => c.bestMs).sort((a, b) => a.bestMs - b.bestMs)[0];
-  const lapNums = comps.flatMap((c) => c.laps.map((l) => l.lap));
-  return {
-    comps,
-    byNo: Object.fromEntries(comps.map((c) => [c.no, c])),
-    fastest: best ? { ms: best.bestMs, comp: best } : null,
-    minLap: lapNums.length ? Math.min(...lapNums) : 1,
-    maxLap: lapNums.length ? Math.max(...lapNums) : 0,
-    totalLogged: comps.reduce((s, c) => s + c.logged, 0),
-    since: comps.flatMap((c) => c.laps.map((l) => l.at)).sort()[0],
-  };
-}
-
-// Projects when each team will finish the leader's next lap, then charges every team PIT_MS for each
-// stop it is behind the team with the most stops. Sorting by that time gives the net order.
-function netPositions(comps, live) {
-  const now = Date.now();
-  for (const c of comps) {
-    // No crossing for well over a lap while logging live: treat the team as in the pits now.
-    c.inPit = !!(live && c.lastLapAt && c.lapMed && now - c.lastLapAt > c.lapMed + PIT_MS / 2);
-    c.pitsNet = c.pits + (c.inPit ? 1 : 0);
-  }
-  const ranked = comps.filter((c) => c.lapCount > 0 && c.lastLapAt && c.lapMed);
-  const maxPits = Math.max(0, ...ranked.map((c) => c.pitsNet));
-  const maxLaps = Math.max(0, ...ranked.map((c) => c.lapCount));
-  for (const c of comps) { c.netPos = null; c.netGapMs = null; c.owed = maxPits - c.pitsNet; }
-  for (const c of ranked) {
-    let next = c.lastLapAt + c.lapMed + (c.inPit ? PIT_MS : 0);
-    if (live) next = Math.max(next, now); // it can't have crossed the line yet
-    c.netMs = next + (maxLaps - c.lapCount) * c.lapMed + c.owed * PIT_MS;
-  }
-  ranked.sort((a, b) => a.netMs - b.netMs).forEach((c, i) => { c.netPos = i + 1; c.netGapMs = c.netMs - ranked[0].netMs; });
-}
-
-function cellClass(c, l, fastestMs) {
-  if (l.ms == null) return 'c-miss';
-  if (fastestMs && l.ms === fastestMs) return 'c-fast';
-  if (c.isSlow(l)) return 'c-slow';
-  if (l.ms === c.loggedBest) return 'c-pb';
-  return '';
-}
-
-// ---------- networking ----------
-async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
-  if (r.status === 204) return null;
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body.error || r.statusText);
-  return body;
-}
 
 async function loadSessions() {
   app.sessions = await api('/api/sessions');
@@ -213,6 +75,7 @@ function render() {
   renderChart();
   renderGrid();
   renderDrawer();
+  if (window.PW) PW.render(); // pit wall view (pitwall.js)
 }
 
 function renderTabs() {
@@ -281,7 +144,7 @@ function renderStandings() {
     if (c.netPos) {
       const moved = c.pos ? c.pos - c.netPos : 0;
       const tip = `${c.pitsNet} pit stop${c.pitsNet === 1 ? '' : 's'}${c.inPit ? ' (in the pits now)' : ''}`
-        + (c.owed ? `, ${c.owed} still to make (+${fmtGap(c.owed * PIT_MS)})` : ', no stops owed')
+        + (c.owed ? `, ${c.owed} still to make (+${fmtGap(c.owed * M.pitLoss)})` : ', no stops owed')
         + (c.netPos > 1 ? `. Net gap to net leader: +${fmtGap(c.netGapMs)}` : '. Net leader');
       net = `<span title="${esc(tip)}">${c.netPos}${moved ? ` <span class="${moved > 0 ? 'trend-up' : 'trend-down'}">${moved > 0 ? '▲' : '▼'}${Math.abs(moved)}</span>` : ''}</span>`;
     }
@@ -303,7 +166,7 @@ function renderStandings() {
     </tr>`;
   }).join('');
   $('#standings').innerHTML = `<thead><tr>
-    <th>Pos</th><th title="Position if every team had made as many ${PIT_MS / 60000}-minute pit stops as the team with the most. Hover a value for details.">Net</th><th class="l">Kart</th><th class="l">Team</th><th>Laps</th><th>Last lap</th><th>Best</th>
+    <th>Pos</th><th title="Position if every team had made as many pit stops as the team with the most, each costing ${fmtGap(M.pitLoss)} (the field's median time lost per stop so far). Hover a value for details.">Net</th><th class="l">Kart</th><th class="l">Team</th><th>Laps</th><th>Last lap</th><th>Best</th>
     <th title="Average excluding pit / slow laps">Avg (clean)</th><th>Last 5 avg</th><th>Trend</th><th>Gap</th><th>Diff</th>
     <th title="Pit stops detected from lap times: a lap at least ${PIT_MS / 120000} min slower than the team's typical lap. Only counts laps this app has logged.">Pits</th><th title="Laps captured by this app">Logged</th>
   </tr></thead><tbody>${rows}</tbody>`;
@@ -392,15 +255,6 @@ function renderChart() {
   };
   el.onmouseleave = () => { hideTip(); const xh = el.querySelector('#xh'); if (xh) { xh.setAttribute('x1', -10); xh.setAttribute('x2', -10); el.querySelector('#xhDots').innerHTML = ''; } };
 }
-function fmtGap(ms) {
-  const s = Math.round(ms / 100) / 10;
-  return s >= 60 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` : `${s.toFixed(1)}s`;
-}
-function niceStep(raw) {
-  const p = 10 ** Math.floor(Math.log10(raw)), n = raw / p;
-  return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p;
-}
-
 // ---------- lap-by-lap grid ----------
 function renderGrid() {
   const M = app.model, wrap = $('#gridWrap');
@@ -452,17 +306,6 @@ function renderDrawer() {
   $('#drawerBody').innerHTML = html;
 }
 
-// ---------- tooltip ----------
-function showTip(ev, html) {
-  const t = $('#tooltip');
-  t.innerHTML = html; t.hidden = false;
-  const r = t.getBoundingClientRect();
-  let x = ev.clientX + 14, y = ev.clientY + 14;
-  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
-  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
-  t.style.left = x + 'px'; t.style.top = y + 'px';
-}
-function hideTip() { $('#tooltip').hidden = true; }
 
 // ---------- teams text ----------
 function teamsToText(t) { return Object.entries(t || {}).map(([k, v]) => `${k} = ${v}`).join('\n'); }

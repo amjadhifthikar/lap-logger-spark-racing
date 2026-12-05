@@ -85,7 +85,8 @@ async function handle(req, res) {
   const parts = u.pathname.split('/').filter(Boolean);
 
   if (parts[0] !== 'api') {
-    const file = path.join(PUBLIC_DIR, u.pathname === '/' ? 'strategy.html' : u.pathname === '/timing' ? 'timing.html' : path.normalize(u.pathname));
+    const page = { '/': 'strategy.html', '/timing': 'timing.html', '/tv': 'tv.html' }[u.pathname];
+    const file = path.join(PUBLIC_DIR, page || path.normalize(u.pathname));
     if (!file.startsWith(PUBLIC_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404); return res.end('Not found');
     }
@@ -192,6 +193,7 @@ async function handle(req, res) {
   server.listen(PORT, () => {
     console.log(`Race strategy:  http://localhost:${PORT}`);
     console.log(`Live timing:    http://localhost:${PORT}/timing.html`);
+    console.log(`Pit wall TV:    http://localhost:${PORT}/tv`);
     const lan = Object.values(require('os').networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
     for (const ip of lan) console.log(`On the same Wi-Fi: http://${ip}:${PORT}`);
     loadSaved(); // only once we own the port, so two copies never write the same data file

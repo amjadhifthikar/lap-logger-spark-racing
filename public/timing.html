@@ -56,12 +56,90 @@
       </div>
     </section>
 
+    <nav class="view-tabs" id="viewTabs" aria-label="Views">
+      <button type="button" data-view="pitwall">Pit wall</button>
+      <button type="button" data-view="timing">All timing</button>
+    </nav>
+
+    <div id="pitwallView">
+      <section class="pw-bar">
+        <label class="our-pick">Our kart <select id="pwOur"></select></label>
+        <span class="muted" id="pwNote"></span>
+        <span class="spacer"></span>
+        <a class="btn primary" data-tv="overview" target="_blank" rel="noopener" title="Opens the pit board in a new tab: big numbers for the driver, with day and night themes">Pit board ↗</a>
+      </section>
+      <section class="kpis" id="pwKpis"></section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Rivals: are we gaining or losing?</h2>
+          <div class="chart-controls"><span class="muted">Two places either side of us on net position, plus the leader. Click a row for their laps.</span></div>
+        </div>
+        <div class="table-wrap" id="pwRivals"></div>
+      </section>
+
+      <div class="pw-row">
+        <section class="card">
+          <div class="card-head">
+            <h2>On track now</h2>
+            <div class="chart-controls"><span class="muted">From each kart's last crossing and recent pace</span></div>
+          </div>
+          <div class="ring-wrap"><div id="pwRing"></div><div id="pwNeighbours" class="neighbours"></div></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>Alerts</h2><div class="chart-controls"><span class="muted">Newest first</span></div></div>
+          <div id="pwAlerts" class="alerts-wrap"></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Gap to us</h2>
+          <div class="chart-controls">
+            <label class="check"><input type="checkbox" id="pwGapAdj"> Pit-adjusted</label>
+            <div class="seg" id="pwGapWin">
+              <button type="button" class="btn small" data-win="60">1 h</button>
+              <button type="button" class="btn small" data-win="180">3 h</button>
+              <button type="button" class="btn small" data-win="360">6 h</button>
+              <button type="button" class="btn small" data-win="0">All</button>
+            </div>
+          </div>
+        </div>
+        <p class="muted chart-note">A line moving towards zero means we are closing on that team. Untick pit-adjusted to see the raw road gap with each pit stop marked.</p>
+        <div id="pwGapChart" class="chart auto"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Stints and pit stops</h2>
+          <div class="chart-controls">
+            <span class="key"><span><i class="sw sw-next"></i>Expected next stop</span></span>
+            <select id="pwTlWin" class="btn small"><option value="sofar">So far + 2 h</option><option value="full">Whole race</option></select>
+          </div>
+        </div>
+        <div class="table-wrap" id="pwTimeline"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>Our drivers</h2><div class="chart-controls"><span class="muted">From the stints logged on the Race strategy page</span></div></div>
+        <div class="table-wrap" id="pwDrivers"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>Track conditions</h2><div class="chart-controls"><span class="muted">Median clean lap per 10 minutes. When everyone slows, it's the track, not our driver.</span></div></div>
+        <div id="pwFieldChart" class="chart auto"></div>
+        <h3 class="sub">Us against the field</h3>
+        <div id="pwDeltaChart" class="chart auto"></div>
+      </section>
+    </div>
+
+    <div id="timingView">
     <section class="kpis" id="kpis"></section>
 
     <section class="card">
       <div class="card-head">
         <h2>Standings</h2>
-        <span class="muted">Click a team to add it to the chart and open its laps</span>
+        <div class="chart-controls"><span class="muted">Click a team to add it to the chart and open its laps</span></div>
       </div>
       <div class="table-wrap">
         <table class="standings" id="standings"></table>
@@ -93,6 +171,7 @@
       </div>
       <div class="grid-wrap" id="gridWrap"><table class="lapgrid" id="lapGrid"></table></div>
     </section>
+    </div>
   </div>
 </main>
 
@@ -108,6 +187,9 @@
 </aside>
 
 <div id="tooltip" class="tooltip" hidden></div>
+<script src="core.js"></script>
 <script src="app.js"></script>
+<script src="views.js"></script>
+<script src="pitwall.js"></script>
 </body>
 </html>
