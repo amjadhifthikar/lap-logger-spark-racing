@@ -9,7 +9,22 @@ const { Tracker, sessionIdFromUrl } = require('./src/tracker');
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-fs.mkdirSync(DATA_DIR, { recursive: true });
+const STRATEGY_DIR = path.join(DATA_DIR, 'strategy'); // a folder, so loadSaved() never mistakes it for a session
+const STRATEGY_FILE = path.join(STRATEGY_DIR, 'state.json');
+fs.mkdirSync(STRATEGY_DIR, { recursive: true });
+
+// Race strategy (stint plan + race-day log). Stored on this machine and shared with every
+// browser that opens the app, so the pit wall and the team see the same plan.
+let strategy = null;
+try { strategy = JSON.parse(fs.readFileSync(STRATEGY_FILE, 'utf8')); } catch { strategy = null; }
+function saveStrategy(body) {
+  strategy = { state: body.state, rev: String(body.rev || Date.now()), at: Date.now() };
+  const tmp = STRATEGY_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(strategy));
+  fs.renameSync(tmp, STRATEGY_FILE);
+  const msg = `event: strategy\ndata: ${JSON.stringify({ rev: strategy.rev })}\n\n`;
+  for (const res of sseClients) res.write(msg);
+}
 
 const trackers = new Map();
 const sseClients = new Set();
@@ -70,7 +85,7 @@ async function handle(req, res) {
   const parts = u.pathname.split('/').filter(Boolean);
 
   if (parts[0] !== 'api') {
-    const file = path.join(PUBLIC_DIR, u.pathname === '/' ? 'index.html' : path.normalize(u.pathname));
+    const file = path.join(PUBLIC_DIR, u.pathname === '/' ? 'strategy.html' : u.pathname === '/timing' ? 'timing.html' : path.normalize(u.pathname));
     if (!file.startsWith(PUBLIC_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404); return res.end('Not found');
     }
@@ -85,6 +100,16 @@ async function handle(req, res) {
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
     return;
+  }
+
+  if (parts[1] === 'strategy') {
+    if (req.method === 'GET') return json(res, 200, strategy || { state: null, rev: null });
+    if (req.method === 'PUT') {
+      const body = await readBody(req);
+      if (!body || typeof body.state !== 'object') return json(res, 400, { error: 'Missing state' });
+      saveStrategy(body);
+      return json(res, 200, { ok: true, rev: strategy.rev });
+    }
   }
 
   if (parts[1] !== 'sessions') return json(res, 404, { error: 'Unknown endpoint' });
@@ -130,6 +155,21 @@ async function handle(req, res) {
   }
   if (action === 'start' && req.method === 'POST') { t.start(); return json(res, 200, t.summary()); }
   if (action === 'stop' && req.method === 'POST') { await t.stop(); return json(res, 200, t.summary()); }
+  // One kart's laps plus a light field summary, for the strategy page (the full state can be MBs late in a 24h race).
+  if (action === 'kart' && req.method === 'GET') {
+    const s = t.state;
+    const no = String(parts[4] || '');
+    const comps = Object.values(s.competitors);
+    const leader = comps.reduce((a, c) => (c.pos && (!a || c.pos < a.pos) ? c : a), null);
+    const brief = (c) => c && { no: c.no, name: s.teams[c.no] || c.name, pos: c.pos, lapCount: c.lapCount, lastLap: c.lastLap, best: c.best, bestMs: c.bestMs, gap: c.gap, diff: c.diff, seenAt: c.seenAt };
+    const fastest = comps.filter((c) => c.bestMs).sort((a, b) => a.bestMs - b.bestMs)[0];
+    return json(res, 200, {
+      id: s.id, url: s.url, status: s.status, error: s.error, meta: s.meta, version: s.version, updatedAt: s.updatedAt,
+      field: comps.length, leader: brief(leader), fastest: brief(fastest),
+      kart: s.competitors[no] ? { ...brief(s.competitors[no]), laps: s.competitors[no].laps } : null,
+      karts: comps.map((c) => c.no).sort((a, b) => (+a || 0) - (+b || 0)),
+    });
+  }
   if (action === 'csv') {
     res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': `attachment; filename="${id}-laps.csv"` });
     return res.end(t.csv());
@@ -150,7 +190,10 @@ async function handle(req, res) {
     process.exit(1);
   });
   server.listen(PORT, () => {
-    console.log(`Lap Timers dashboard: http://localhost:${PORT}`);
+    console.log(`Race strategy:  http://localhost:${PORT}`);
+    console.log(`Live timing:    http://localhost:${PORT}/timing.html`);
+    const lan = Object.values(require('os').networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
+    for (const ip of lan) console.log(`On the same Wi-Fi: http://${ip}:${PORT}`);
     loadSaved(); // only once we own the port, so two copies never write the same data file
     const startUrl = process.argv[2];
     if (startUrl) {

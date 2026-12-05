@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SpeedBay 24H – Race strategy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="strategy.css">
+</head>
+<body>
+<header>
+  <div class="hwrap">
+    <div class="brand"><b>SpeedBay 24H</b><span id="teamline">Stint planner</span></div>
+    <nav id="tabs">
+      <a href="#plan" data-tab="plan">Plan</a>
+      <a href="#race" data-tab="race">Race day</a>
+      <a href="#setup" data-tab="setup">Setup</a>
+      <a href="/timing.html" class="ext" title="Full Speedhive lap dashboard for every team">Live timing ↗</a>
+    </nav>
+    <div class="clock">
+      <div><div class="big" data-t="clockMain">–</div><small data-t="clockLab">Race time</small></div>
+      <div><div class="big" data-t="clockRemain" style="color:var(--muted)">–</div><small>To the flag</small></div>
+    </div>
+  </div>
+</header>
+<main>
+  <section class="strips" aria-label="24-hour timeline">
+    <div id="bars"></div>
+    <div class="seginfo" id="seginfo"><span class="muted">Tap a stint on either bar for details.</span></div>
+  </section>
+  <div id="view"></div>
+</main>
+<script src="strategy.js"></script>
+</body>
+</html>
