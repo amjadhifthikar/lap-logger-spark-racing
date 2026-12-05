@@ -3,6 +3,10 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SLOW_FACTOR = 1.25;
 const MAX_SERIES = 8;
+// Net position: every team is assumed to have made as many pit stops as the team with the most,
+// each stop costing PIT_MS. A lap counts as a pit stop when it is at least half a stop slower than the
+// team's typical lap, so yellow-flag and traffic laps don't count.
+const PIT_MS = 4 * 60_000;
 
 const app = {
   sessions: [],
@@ -65,6 +69,16 @@ function buildModel(d) {
       cur.laps.push(l);
     }
     if (cur) stints.push(cur);
+    const lapMed = median(clean) ?? med;
+    const pitCut = lapMed ? lapMed + PIT_MS / 2 : Infinity;
+    let pits = 0, prevPit = false;
+    for (const l of laps) {
+      if (l.ms == null) continue;
+      const p = l.ms > pitCut;
+      if (p && !prevPit) pits++;
+      prevPit = p;
+    }
+    const lastLapAt = laps.length ? Date.parse(laps[laps.length - 1].at) : null;
     return {
       ...c,
       team: teams[c.no] || c.name,
@@ -79,8 +93,10 @@ function buildModel(d) {
       stops,
       stints,
       logged: times.length,
+      lapMed, pits, lastLapAt,
     };
   }).sort((a, b) => (a.pos ?? 999) - (b.pos ?? 999));
+  netPositions(comps, d.status === 'live');
 
   const best = comps.filter((c) => c.bestMs).sort((a, b) => a.bestMs - b.bestMs)[0];
   const lapNums = comps.flatMap((c) => c.laps.map((l) => l.lap));
@@ -93,6 +109,27 @@ function buildModel(d) {
     totalLogged: comps.reduce((s, c) => s + c.logged, 0),
     since: comps.flatMap((c) => c.laps.map((l) => l.at)).sort()[0],
   };
+}
+
+// Projects when each team will finish the leader's next lap, then charges every team PIT_MS for each
+// stop it is behind the team with the most stops. Sorting by that time gives the net order.
+function netPositions(comps, live) {
+  const now = Date.now();
+  for (const c of comps) {
+    // No crossing for well over a lap while logging live: treat the team as in the pits now.
+    c.inPit = !!(live && c.lastLapAt && c.lapMed && now - c.lastLapAt > c.lapMed + PIT_MS / 2);
+    c.pitsNet = c.pits + (c.inPit ? 1 : 0);
+  }
+  const ranked = comps.filter((c) => c.lapCount > 0 && c.lastLapAt && c.lapMed);
+  const maxPits = Math.max(0, ...ranked.map((c) => c.pitsNet));
+  const maxLaps = Math.max(0, ...ranked.map((c) => c.lapCount));
+  for (const c of comps) { c.netPos = null; c.netGapMs = null; c.owed = maxPits - c.pitsNet; }
+  for (const c of ranked) {
+    let next = c.lastLapAt + c.lapMed + (c.inPit ? PIT_MS : 0);
+    if (live) next = Math.max(next, now); // it can't have crossed the line yet
+    c.netMs = next + (maxLaps - c.lapCount) * c.lapMed + c.owed * PIT_MS;
+  }
+  ranked.sort((a, b) => a.netMs - b.netMs).forEach((c, i) => { c.netPos = i + 1; c.netGapMs = c.netMs - ranked[0].netMs; });
 }
 
 function cellClass(c, l, fastestMs) {
@@ -240,8 +277,17 @@ function renderStandings() {
       const d = (c.last5 - c.prev5) / 1000;
       trend = `<span class="${d < 0 ? 'trend-up' : 'trend-down'}" title="Last 5 clean laps vs the 5 before">${d < 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(2)}</span>`;
     }
+    let net = '–';
+    if (c.netPos) {
+      const moved = c.pos ? c.pos - c.netPos : 0;
+      const tip = `${c.pitsNet} pit stop${c.pitsNet === 1 ? '' : 's'}${c.inPit ? ' (in the pits now)' : ''}`
+        + (c.owed ? `, ${c.owed} still to make (+${fmtGap(c.owed * PIT_MS)})` : ', no stops owed')
+        + (c.netPos > 1 ? `. Net gap to net leader: +${fmtGap(c.netGapMs)}` : '. Net leader');
+      net = `<span title="${esc(tip)}">${c.netPos}${moved ? ` <span class="${moved > 0 ? 'trend-up' : 'trend-down'}">${moved > 0 ? '▲' : '▼'}${Math.abs(moved)}</span>` : ''}</span>`;
+    }
     return `<tr data-no="${esc(c.no)}" class="${col ? 'sel' : ''}" style="${col ? `--row-color:${col}` : ''}">
       <td>${c.pos ?? ''}</td>
+      <td>${net}</td>
       <td class="l"><span class="kart">${esc(c.no)}</span></td>
       <td class="l"><div class="team-cell"><span class="chip" style="${col ? `background:${col};border-color:${col}` : ''}"></span>${esc(c.team)}${c.renamed ? ` <span class="orig">${esc(c.name)}</span>` : ''}</div></td>
       <td>${c.lapCount}</td>
@@ -252,14 +298,14 @@ function renderStandings() {
       <td>${trend}</td>
       <td>${esc(c.gap || '–')}</td>
       <td>${esc(c.diff || '–')}</td>
-      <td>${c.stops}</td>
+      <td>${c.pits}${c.inPit ? ' <span class="muted" title="No lap for well over a lap: probably in the pits">+1?</span>' : ''}</td>
       <td>${c.logged}</td>
     </tr>`;
   }).join('');
   $('#standings').innerHTML = `<thead><tr>
-    <th>Pos</th><th class="l">Kart</th><th class="l">Team</th><th>Laps</th><th>Last lap</th><th>Best</th>
+    <th>Pos</th><th title="Position if every team had made as many ${PIT_MS / 60000}-minute pit stops as the team with the most. Hover a value for details.">Net</th><th class="l">Kart</th><th class="l">Team</th><th>Laps</th><th>Last lap</th><th>Best</th>
     <th title="Average excluding pit / slow laps">Avg (clean)</th><th>Last 5 avg</th><th>Trend</th><th>Gap</th><th>Diff</th>
-    <th title="Pit stops / slow-lap spells detected from lap times">Stops</th><th title="Laps captured by this app">Logged</th>
+    <th title="Pit stops detected from lap times: a lap at least ${PIT_MS / 120000} min slower than the team's typical lap. Only counts laps this app has logged.">Pits</th><th title="Laps captured by this app">Logged</th>
   </tr></thead><tbody>${rows}</tbody>`;
 }
 
@@ -346,6 +392,10 @@ function renderChart() {
   };
   el.onmouseleave = () => { hideTip(); const xh = el.querySelector('#xh'); if (xh) { xh.setAttribute('x1', -10); xh.setAttribute('x2', -10); el.querySelector('#xhDots').innerHTML = ''; } };
 }
+function fmtGap(ms) {
+  const s = Math.round(ms / 100) / 10;
+  return s >= 60 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` : `${s.toFixed(1)}s`;
+}
 function niceStep(raw) {
   const p = 10 ** Math.floor(Math.log10(raw)), n = raw / p;
   return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p;
@@ -384,7 +434,7 @@ function renderDrawer() {
   $('#drawerKart').textContent = `Kart #${c.no} · P${c.pos ?? '–'} · ${c.lapCount} laps`;
   $('#drawerTeam').textContent = c.team;
   const k = (key, v) => `<div class="kpi"><div class="k">${key}</div><div class="v">${v}</div></div>`;
-  let html = `<div class="kpis">${k('Best lap', fmt(c.bestMs))}${k('Avg (clean)', fmt(c.avgClean))}${k('Last 5 avg', fmt(c.last5))}${k('Stops', c.stops)}</div>`;
+  let html = `<div class="kpis">${k('Best lap', fmt(c.bestMs))}${k('Avg (clean)', fmt(c.avgClean))}${k('Last 5 avg', fmt(c.last5))}${k('Pit stops', c.pits)}${k('Net position', c.netPos ?? '–')}</div>`;
   const stints = [...c.stints].reverse();
   stints.forEach((s, i) => {
     const times = s.laps.filter((l) => l.ms != null).map((l) => l.ms);
