@@ -10,9 +10,16 @@ One app for the 24-hour race:
 
 The two are linked: in **Setup → Live timing**, paste the Speedhive link, press **Track** and enter your
 kart number. Race day then shows your position, laps, gap and stint lap times; the stint log gets laps,
-average and best per stint; lap estimates use each driver's measured lap; and the app prompts you when
-the kart seems to have pitted, crossed the line after Pit in, or is lapping slower than usual (possible bad kart).
-Pit in / Pit out stay manual so the official stint times are the ones you press.
+average and best per stint; lap estimates use each driver's measured lap; and the app warns you when the kart
+is lapping slower than usual (possible bad kart).
+
+**Automatic race control** (on by default, **Setup → Live timing**) runs Race day from the live data: the green flag
+(first lap), pit stops (no crossing for over a lap, confirmed by the long lap), red flags and the chequered flag
+(Speedhive's flag). It runs in the app on the laptop, so it works with no page open. The driver for each new stint comes from
+the plan, or from the **Next driver** choice made in the pits. Pit times are estimated from line crossings
+(within about a lap) and are tagged `auto` in the stint log, where you can correct them. If live timing drops out or
+the kart is missing, Race day shows **Automatic paused** and the buttons work as before. Automatic control carries on
+from whatever you record once the feed is back.
 
 The plan and race log are saved in `data/strategy/state.json` on the laptop running the app. Any phone or
 laptop on the same Wi-Fi can open the address printed at start-up and sees live updates. Use
@@ -55,7 +62,7 @@ Pick **Our kart** at the top (it defaults to the kart number set in Race strateg
 - **Stints and pit stops**: every team's stints on one timeline, stops, average stint, time lost per stop,
   time since the last stop and when their next stop is due.
 - **Our drivers**: per driver median, best, spread, fade over a stint, day and night pace, using the stints
-  pressed on the Race strategy page (Pit in / Pit out).
+  recorded on the Race strategy page (automatically, or with Pit in / Pit out).
 - **Track conditions**: the field's median lap per 10 minutes against ours, so a slow spell for everyone
   (night, rain, yellows) isn't blamed on our driver.
 

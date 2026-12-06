@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
 const { Tracker, sessionIdFromUrl } = require('./src/tracker');
+const autopilot = require('./src/autopilot');
 
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
@@ -33,7 +34,21 @@ let browser;
 function notify(t) {
   const msg = `data: ${JSON.stringify({ id: t.id, version: t.state.version, status: t.state.status })}\n\n`;
   for (const res of sseClients) res.write(msg);
+  runAutopilot();
 }
+
+// Automatic race control runs here rather than in the browsers, so it works with no page open
+// and two phones can't record the same pit stop twice.
+function runAutopilot() {
+  const S = strategy && strategy.state;
+  if (!S || !S.cfg || !S.cfg.sh) return;
+  try {
+    if (autopilot.step(S, trackers.get(S.cfg.sh), Date.now())) saveStrategy({ state: S, rev: 'auto-' + Date.now() });
+  } catch (e) {
+    console.error('Automatic race control:', e);
+  }
+}
+setInterval(runAutopilot, 5000);
 
 function loadSaved() {
   for (const f of fs.readdirSync(DATA_DIR).filter((f) => f.endsWith('.json'))) {

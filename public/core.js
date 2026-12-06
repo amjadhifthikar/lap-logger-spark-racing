@@ -103,10 +103,22 @@ function buildModel(d) {
   };
 }
 
-// Projects when each team will finish the leader's next lap, then charges every team one pit stop's
-// worth of time for each stop it is behind the team with the most stops. Sorting by that time gives
-// the net order. A stop is charged at the field's median measured pit loss (lap time lost on a pit
-// lap), or PIT_MS until at least 3 stops have been seen. Returns the pit loss used.
+// Reads a Speedhive gap cell: a time ("3.886", "1:02.345", "+0.415") or laps ("1 Lap", "2 Laps", "1 Vuelta").
+// Returns milliseconds, converting laps with the team's typical lap, or null if it can't be read.
+function gapMs(s, lapMs) {
+  s = String(s || '').trim().replace(/^\+/, '');
+  let m = s.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  if (m) return Math.round(((+m[1] || 0) * 60 + +m[2]) * 1000);
+  m = s.match(/^(\d+)\s*[^\d\s.:]/);
+  if (m && lapMs) return +m[1] * lapMs;
+  return null;
+}
+
+// Net order: each team's real time behind the leader (Speedhive's own gap, so equal stops always give
+// the real order), plus one pit stop's worth of time for every stop it is behind the team with the most.
+// Crossing timestamps aren't used for the order: they're only as exact as the 1 s poll, which is enough
+// to swap karts running close together. A stop is charged at the field's median measured pit loss (lap
+// time lost on a pit lap), or PIT_MS until at least 3 stops have been seen. Returns the pit loss used.
 function netPositions(comps, live) {
   const now = Date.now();
   const losses = comps.flatMap((c) => c.pitLosses).filter((x) => x > 0);
@@ -116,16 +128,25 @@ function netPositions(comps, live) {
     c.inPit = !!(live && c.lastLapAt && c.lapMed && now - c.lastLapAt > c.lapMed + PIT_MS / 2);
     c.pitsNet = c.pits + (c.inPit ? 1 : 0);
   }
-  const ranked = comps.filter((c) => c.lapCount > 0 && c.lastLapAt && c.lapMed);
+  const ranked = comps.filter((c) => c.pos != null && c.lapCount > 0).sort((a, b) => a.pos - b.pos);
   const maxPits = Math.max(0, ...ranked.map((c) => c.pitsNet));
-  const maxLaps = Math.max(0, ...ranked.map((c) => c.lapCount));
   for (const c of comps) { c.netPos = null; c.netGapMs = null; c.owed = maxPits - c.pitsNet; }
-  for (const c of ranked) {
-    let next = c.lastLapAt + c.lapMed + (c.inPit ? loss : 0);
-    if (live) next = Math.max(next, now); // it can't have crossed the line yet
-    c.netMs = next + (maxLaps - c.lapCount) * c.lapMed + c.owed * loss;
-  }
-  ranked.sort((a, b) => a.netMs - b.netMs).forEach((c, i) => { c.netPos = i + 1; c.netGapMs = c.netMs - ranked[0].netMs; });
+  let prev = 0;
+  ranked.forEach((c, i) => {
+    let behind = 0;
+    if (i > 0) {
+      // Gap to the leader if Speedhive gives it, else build it from the gap to the kart ahead.
+      const toLeader = gapMs(c.diff, c.lapMed);
+      const toAhead = gapMs(c.gap, c.lapMed);
+      behind = toLeader ?? (toAhead != null ? prev + toAhead : prev);
+      behind = Math.max(behind, prev); // never ahead of the kart Speedhive places in front
+    }
+    prev = behind;
+    // A team in the pits right now hasn't lost the stop time on the timing table yet.
+    c.netMs = behind + (c.inPit ? loss : 0) + c.owed * loss;
+  });
+  ranked.sort((a, b) => a.netMs - b.netMs || a.pos - b.pos)
+    .forEach((c, i) => { c.netPos = i + 1; c.netGapMs = c.netMs - ranked[0].netMs; });
   return loss;
 }
 

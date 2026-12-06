@@ -5,7 +5,7 @@ const LS_KEY='speedbay24h-state-v1';
 const uid=()=>Math.random().toString(36).slice(2,10);
 function defState(){
   return {v:1,
-    cfg:{team:'',start:'2026-12-11T15:00',dur:1440,pit:4.5,minPit:4,minStops:22,maxStint:90,target:75,flexLen:6,flexPlace:'late',pitClose:30,margin:5,minWeight:80,teamNo:'',sh:'',slowKart:0.8},
+    cfg:{team:'',start:'2026-12-11T15:00',dur:1440,pit:4.5,minPit:4,minStops:22,maxStint:90,target:75,flexLen:6,flexPlace:'late',pitClose:30,margin:5,minWeight:80,teamNo:'',sh:'',slowKart:0.8,auto:true},
     drivers:NAMES.map((n,i)=>({id:'d'+(i+1),name:n,lap:'',weight:''})),
     plan:[],
     race:{startAt:null,stints:[],next:[],baseline:null,red:[],done:false}};
@@ -68,6 +68,16 @@ function driveMin(st){const end=st.in??Date.now();return Math.max(0,(end-st.out-
 function phase(){const r=S.race;if(!r.startAt||!r.stints.length)return 'pre';if(r.done)return 'done';return r.stints[r.stints.length-1].in==null?'drive':'pits';}
 function curStint(){return S.race.stints[S.race.stints.length-1];}
 function redActive(){const r=S.race.red;return r.length&&r[r.length-1].e==null;}
+// Automatic race control runs on the server (src/autopilot.js) and reports its health in S.race.auto.
+function autoMode(){if(S.cfg.auto===false)return 'off';if(!S.cfg.sh)return 'nolink';const a=S.race.auto;return a&&a.health==='ok'?'ok':'paused';}
+function autoLineHTML(){
+  const m=autoMode(),a=S.race.auto||{},no=esc(S.cfg.teamNo||'?');
+  const line=m==='ok'?`<div class="autoline ok"><b>Automatic.</b> Following kart ${no} on Speedhive: green flag, pit stops, red flags and the finish are recorded for you. Use the buttons only to override.</div>`
+    :m==='paused'?`<div class="autoline paused"><b>Automatic paused:</b> ${esc(a.why||'waiting for the app on the laptop to check live timing')}. Use the buttons until it resumes; it carries on from whatever you record.</div>`
+    :m==='off'?`<div class="autoline"><b>Manual.</b> Automatic race control is off (Setup → Live timing).</div>`
+    :`<div class="autoline"><b>Manual.</b> Link a Speedhive session in Setup to run race day automatically.</div>`;
+  return line+(a.note&&m!=='off'?`<div class="hint info" style="margin:0">${esc(a.note)}<button class="btn sm" data-act="clearnote">OK</button></div>`:'');
+}
 function drivenTotals(includeCur){const t={};S.drivers.forEach(d=>t[d.id]=0);S.race.stints.forEach(st=>{if(st.in==null&&!includeCur)return;t[st.d]=(t[st.d]||0)+driveMin(st);});return t;}
 
 /* ---------- Planner ---------- */
@@ -330,7 +340,9 @@ function liveCardHTML(){
 function liveHintHTML(){
   if(!LT||!LT.kart||LT.err)return '';
   const ph=phase(),now=Date.now(),laps=kartLaps(),no=esc(S.cfg.teamNo);
+  const A=autoMode()==='ok'; // automatic control records these events itself, so don't ask for button presses
   if(ph==='pre'){
+    if(A)return '';
     if(LT.kart.lapCount>0&&LT.status==='live')return `<div class="hint info">Speedhive shows kart ${no} on lap ${LT.kart.lapCount}. If the race has started, press <b>Green flag</b>, then correct stint 1’s out time in the stint log.</div>`;
     return '';
   }
@@ -339,13 +351,13 @@ function liveHintHTML(){
     const lastT=Math.max(cur.out,...laps.map(lapAt).filter(t=>t>cur.out));
     const med=raceMedian()||90000,quiet=now-lastT;
     let h='';
-    if(LT.status==='live'&&quiet>Math.max(med*2.2,150000))h+=`<div class="hint bad">No lap from kart ${no} for ${fmtMS(quiet/1000)} (last crossing ${fmtClockS(lastT)}). If it has pitted, press <b>Pit in</b>.</div>`;
+    if(!A&&LT.status==='live'&&quiet>Math.max(med*2.2,150000))h+=`<div class="hint bad">No lap from kart ${no} for ${fmtMS(quiet/1000)} (last crossing ${fmtClockS(lastT)}). If it has pitted, press <b>Pit in</b>.</div>`;
     const v=kartVerdict(cur);
     if(v&&v.delta>=(+S.cfg.slowKart||0.8))h+=`<div class="hint bad"><b>Kart looks slow:</b> ${v.delta.toFixed(2)} s/lap slower than ${v.who}.${cur.rating!=='bad'?' Rate it Bad if the driver agrees.':''}</div>`;
     else if(v&&v.delta<=-0.3)h+=`<div class="hint">Kart is ${(-v.delta).toFixed(2)} s/lap quicker than ${v.who}.</div>`;
     return h;
   }
-  if(ph==='pits'){
+  if(ph==='pits'&&!A){
     const last=curStint(),after=laps.filter(l=>lapAt(l)>last.in+60000);
     if(after.length)return `<div class="hint info">Kart ${no} crossed the line at ${fmtClockS(lapAt(after[after.length-1]))} after pit-in. If it’s back on track, press <b>Pit out</b> and fix the time in the stint log.</div>`;
   }
@@ -476,14 +488,16 @@ function viewPlan(){
 
 function viewRace(){
   const C=S.cfg,r=S.race,ph=phase();
+  // While automatic control is working, the buttons shrink to a manual-override row.
+  const A=autoMode()==='ok',bigB=A?'btn sm':'btn big pri',secB=A?'btn sm':'btn',ovr=A?'<span class="muted small">Manual override:</span>':'';
   let panel='';
   if(ph==='pre'){
     const first=S.plan[0];
     panel=`<div class="card live"><h2>Before the green flag</h2>
-      ${S.plan.length?`<p class="muted small" style="margin:0 0 12px">Starting the race freezes the current plan as the baseline and starts the live clock. You can correct any time later in the stint log.</p>
+      ${S.plan.length?`<p class="muted small" style="margin:0 0 12px">${A?`The race clock starts by itself when kart ${esc(C.teamNo)} completes its first lap, with the first driver in the plan. `:''}Starting the race freezes the current plan as the baseline and starts the live clock. You can correct any time later in the stint log.</p>
       <div class="row" style="align-items:flex-end;gap:14px">
         <label class="f">Starting driver<select id="startDriver">${driverOpts(first?.d)}</select></label>
-        <button class="btn big pri" data-act="green">Green flag</button>
+        ${ovr}<button class="${bigB}" data-act="green">Green flag</button>
       </div>
       <div class="hint">Ballast for ${esc(dName(first?.d))}: ${ballastHTML(first?.d)}</div>`:'<div class="empty">Build a plan first on the Plan tab.</div>'}
     </div>`;
@@ -493,6 +507,7 @@ function viewRace(){
     panel=`<div class="card live">
       <div class="row"><div class="who"><span class="dot" style="background:${dColor(cur.d)}"></span>${esc(dName(cur.d))}</div><span class="spacer"></span>
         <span class="muted">Stint ${r.stints.length}${cur.flex?', kart swap':''}</span></div>
+      ${cur.autoDriver?`<div class="hint info">Driver taken from the plan. If someone else went out, change it: <select data-cur="d" aria-label="Driver">${driverOpts(cur.d)}</select><button class="btn sm" data-act="okdriver">Correct</button></div>`:''}
       <div class="row" style="margin-top:10px;gap:14px">
         <div><div class="muted small" style="margin-bottom:3px">How is this kart?</div><div class="seg3">${['good','ok','bad'].map(x=>`<button class="${x} ${cur.rating===x?'on':''}" data-act="rate" data-v="${x}">${x==='ok'?'Average':x[0].toUpperCase()+x.slice(1)}</button>`).join('')}</div></div>
       </div>
@@ -504,10 +519,10 @@ function viewRace(){
       ${cur.rating==='bad'?`<div class="hint bad"><b>Bad kart.</b> ${flexLeft?`Pit now and spend a kart swap (${flexLeft} left in the plan). Press Replan after the stop.`:'No kart swaps left in the plan. Pitting adds a stop, so press Replan after to rebalance.'}</div>`:''}
       ${redActive()?'<div class="hint bad"><b>Red flag.</b> Stint clock is paused. No driver or kart changes.</div>':''}
       <div class="row" style="margin-top:14px">
-        <button class="btn big pri" data-act="pitin" ${redActive()?'disabled':''}>Pit in</button>
-        <button class="btn ${redActive()?'pri':''}" data-act="red">${redActive()?'Red flag over':'Red flag'}</button>
+        ${ovr}<button class="${bigB}" data-act="pitin" ${redActive()?'disabled':''}>Pit in</button>
+        <button class="${secB} ${redActive()&&!A?'pri':''}" data-act="red">${redActive()?'Red flag over':'Red flag'}</button>
         <span class="spacer"></span>
-        <button class="btn" data-act="finish">Chequered flag</button>
+        <button class="${secB}" data-act="finish">Chequered flag</button>
         <button class="btn" data-act="undo" ${undoStack.length?'':'disabled'}>Undo</button>
       </div></div>`;
   }else if(ph==='pits'){
@@ -519,15 +534,18 @@ function viewRace(){
       </div>
       <div class="row" style="align-items:flex-end;gap:14px">
         <label class="f">Next driver<select id="nextDriver">${driverOpts(sel)}</select></label>
-        <button class="btn big pri" data-act="pitout">Pit out</button>
+        ${ovr}<button class="${bigB}" data-act="pitout">Pit out</button>
       </div>
+      ${A?'<p class="muted small" style="margin:8px 0 0">Pit out is recorded by itself when the kart next crosses the line, with the driver chosen here.</p>':''}
+      ${last.src&&last.src.in==='auto?'?'<p class="muted small" style="margin:4px 0 0">Pit in was detected because the kart hasn’t crossed the line for over a lap. If it was only a slow lap, it’s cancelled when the kart crosses.</p>':''}
       <div class="hint" id="nextInfo">${nextInfo(sel,'')}</div>
-      <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" data-act="finish">Chequered flag</button><button class="btn" data-act="undo" ${undoStack.length?'':'disabled'}>Undo</button></div>
+      <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="${secB}" data-act="finish">Chequered flag</button><button class="btn" data-act="undo" ${undoStack.length?'':'disabled'}>Undo</button></div>
     </div>`;
   }else{
     panel=`<div class="card live"><h2>Race finished</h2><p class="muted" style="margin:0">Stints and times are below. Undo reopens the last stint if the flag was pressed by mistake.</p><div class="row" style="margin-top:10px"><button class="btn" data-act="undo" ${undoStack.length?'':'disabled'}>Undo</button></div></div>`;
   }
   const live=`<div id="lthint">${liveHintHTML()}</div>${liveCardHTML()}`;
+  panel=autoLineHTML()+panel;
   if(ph==='pre')return `<div class="grid">${panel}${live}</div>`;
   const segs=liveSegs(),iss=validate(segs,true);
   const done=r.stints.filter(s=>s.in!=null).length;
@@ -575,8 +593,8 @@ function logTable(){
     rows+=`<tr><td class="n">${i+1}</td>
     <td><span class="dot" style="background:${dColor(st.d)};width:9px;height:9px;margin-right:6px;vertical-align:0"></span><select data-log="${i}" data-k="d" aria-label="Driver">${driverOpts(st.d)}</select></td>
     <td>${st.rating?`<span class="tag ${st.rating}">${st.rating==='ok'?'average':st.rating}</span>`:''}</td>
-    <td><input type="time" step="1" data-log="${i}" data-k="out" value="${fmtClockS(st.out)}" aria-label="Out time"></td>
-    <td>${st.in!=null?`<input type="time" step="1" data-log="${i}" data-k="in" value="${fmtClockS(st.in)}" aria-label="In time">`:'<span class="muted">on track</span>'}</td>
+    <td><input type="time" step="1" data-log="${i}" data-k="out" value="${fmtClockS(st.out)}" aria-label="Out time">${srcTag(st,'out')}</td>
+    <td>${st.in!=null?`<input type="time" step="1" data-log="${i}" data-k="in" value="${fmtClockS(st.in)}" aria-label="In time">${srcTag(st,'in')}`:'<span class="muted">on track</span>'}</td>
     <td class="n" style="${dm>+S.cfg.maxStint?'color:var(--danger)':''}">${fmtHMS(dm*60)}</td>
     <td class="n" style="${pit!=null&&pit<(+S.cfg.minPit)*60?'color:var(--danger)':''}">${pit!=null?fmtMS(pit):''}</td>
     ${hasLaps?`<td class="n">${ls.n||''}</td><td class="lapc">${fmtLap(ls.avg)}</td><td class="lapc">${fmtLap(ls.best)}</td>`:''}
@@ -594,6 +612,8 @@ function logTable(){
     </div></div>`;
   return `<div class="tw"><table><thead><tr><th>#</th><th>Driver</th><th>Kart rating</th><th>Out</th><th>In</th><th>Driving</th><th>Stop after</th>${hasLaps?'<th>Laps</th><th>Avg (clean)</th><th>Best</th>':''}<th></th></tr></thead><tbody>${rows}</tbody></table></div>${reds}${addStop}`;
 }
+// Marks times recorded by automatic race control; "auto?" is a pit-in still waiting for the kart to cross the line.
+function srcTag(st,k){const v=st.src&&st.src[k];return v?` <span class="tag auto" title="${v==='auto?'?'Detected, waiting for the next crossing to confirm':'Recorded automatically from live timing'}">${v}</span>`:'';}
 // Asked before a stop is added or removed, so the rest of the plan can be rebuilt in the same undo step.
 function askReplan(){return !S.race.done&&confirm('Stop count changed. Replan the rest of the race?');}
 function kartLog(){
@@ -634,6 +654,8 @@ function viewSetup(){
         <label class="f">Our kart number<input type="text" inputmode="numeric" data-f="cfg.teamNo" value="${esc(C.teamNo||'')}" list="kartlist"></label>
         <label class="f">Flag slow kart at (s/lap)<input type="number" min="0.2" max="5" step="0.1" data-f="cfg.slowKart" value="${C.slowKart}"></label>
       </div>
+      <label class="autotoggle"><input type="checkbox" data-f="cfg.auto" ${C.auto!==false?'checked':''}> <b>Automatic race control</b></label>
+      <p class="muted small" style="margin:2px 0 0">Records the green flag, pit stops, red flags and the finish from our kart’s laps, with no button presses. Pit times are estimated from line crossings (within about a lap) and can be corrected in the stint log. If live timing drops out, it pauses and the Race day buttons take over.</p>
       <datalist id="kartlist">${(LT&&LT.karts||[]).map(k=>`<option value="${esc(k)}">`).join('')}</datalist>
       <p class="small" style="margin:8px 0 0">${!C.sh?'<span class="muted">No session linked.</span>':LT&&LT.err?`<span style="color:var(--danger)">${esc(LT.err)}</span>`:LT&&LT.kart?`Kart ${esc(C.teamNo)}: P${LT.kart.pos??'–'}, ${LT.kart.lapCount} laps.`:LT?`<span class="muted">Linked. Kart ${esc(C.teamNo||'?')} not on the timing table yet.</span>`:''}</p>
     </div>
@@ -721,7 +743,10 @@ document.addEventListener('click',e=>{
     case 'finish':
       if(!confirm('Record the chequered flag and finish the race?'))return;
       commit(()=>{const c=curStint();if(c.in==null)c.in=now;if(redActive())S.race.red[S.race.red.length-1].e=now;S.race.done=true;},true);break;
-    case 'undo':if(!undoStack.length)return;S.race=JSON.parse(undoStack.pop());save();render();break;
+    // Keeps automatic control's position in the lap log, so undoing an auto event doesn't make it record it again.
+    case 'undo':{if(!undoStack.length)return;const keep=S.race.auto;S.race=JSON.parse(undoStack.pop());if(keep)S.race.auto=keep;save();render();break;}
+    case 'clearnote':commit(()=>{if(S.race.auto)S.race.auto.note='';});break;
+    case 'okdriver':commit(()=>{delete curStint().autoDriver;});break;
     case 'replan':commit(()=>replan(),true);break;
     case 'addstop':{
       const r=S.race,vin=$('#asIn').value,vout=$('#asOut').value,d=$('#asDrv').value;
@@ -766,7 +791,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.f){
-    const [o,k]=t.dataset.f.split('.');const v=t.type==='number'?(t.value===''?S[o][k]:+t.value):t.value;
+    const [o,k]=t.dataset.f.split('.');const v=t.type==='checkbox'?t.checked:t.type==='number'?(t.value===''?S[o][k]:+t.value):t.value;
     commit(()=>{S[o][k]=v;});
     if(t.dataset.f==='cfg.sh'||t.dataset.f==='cfg.teamNo')liveRefresh();
     return;
@@ -782,21 +807,25 @@ document.addEventListener('change',e=>{
       const bad=k==='out'?(st.in!=null&&v>=st.in?`Out must be before this stint's in time (${fmtClockS(st.in)}).`:prev&&prev.in!=null&&v<=prev.in?`Out must be after the previous stint's in time (${fmtClockS(prev.in)}).`:'')
         :(v<=st.out?`In must be after this stint's out time (${fmtClockS(st.out)}).`:nx&&v>=nx.out?`In must be before the next stint's out time (${fmtClockS(nx.out)}).`:'');
       if(bad){alert(bad);render();return;}
-      commit(()=>{st[k]=v;if(k==='out'&&+t.dataset.log===0)S.race.startAt=v;},true);}
-    else commit(()=>{st[k]=t.value.trim();},true);
+      commit(()=>{st[k]=v;if(st.src)delete st.src[k];if(k==='out'&&+t.dataset.log===0)S.race.startAt=v;},true);}
+    else commit(()=>{st[k]=t.value.trim();if(k==='d')delete st.autoDriver;},true);
     return;
   }
   if(t.dataset.drv!=null){
     const d=S.drivers[+t.dataset.drv];if(!d)return;commit(()=>{d[t.dataset.k]=t.dataset.k==='name'?(t.value.trim()||d.name):t.value;});return;
   }
-  if(t.dataset.cur){commit(()=>{curStint()[t.dataset.cur]=t.value.trim();});return;}
+  if(t.dataset.cur){commit(()=>{const c=curStint();c[t.dataset.cur]=t.value.trim();if(t.dataset.cur==='d')delete c.autoDriver;});return;}
   if(t.id==='importFile'&&t.files&&t.files[0]){
     t.files[0].text().then(txt=>{const d=JSON.parse(txt);if(!confirm('Replace the current plan and race data with this backup?'))return;
       undoStack.length=0;commit(()=>{S=normalize(d.state||d);});liveRefresh();}).catch(()=>alert('That file is not a strategy backup.'));
     return;
   }
   if(t.id==='startDriver'){const h=t.closest('.card').querySelector('.hint');if(h)h.innerHTML=`Ballast for ${esc(dName(t.value))}: ${ballastHTML(t.value)}`;}
-  if(t.id==='nextDriver'){const el=$('#nextInfo');if(el)el.innerHTML=nextInfo(t.value);}
+  if(t.id==='nextDriver'){
+    const el=$('#nextInfo');if(el)el.innerHTML=nextInfo(t.value);
+    // Saved as the next planned stint's driver, so an automatic pit-out uses this choice.
+    if(t.value){const r=S.race;commit(()=>{if(!r.next.length)r.next.push({id:uid(),d:'',len:+S.cfg.target,flex:false});r.next[0].d=t.value;r.next[0].picked=true;});}
+  }
 });
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(renderBars,200);});
 window.addEventListener('hashchange',()=>{tab=location.hash.slice(1);if(tab==='setup')loadLtSessions().then(()=>{if(!editing())render();});render();});
