@@ -22,3 +22,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Screenshots and other files saved by Claude sessions
+Claude outputs/
